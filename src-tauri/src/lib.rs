@@ -1,0 +1,370 @@
+//! MorseKeys: with Caps Lock on, key Morse on the arrow keys and have the
+//! decoded text typed into whatever app is focused.
+
+mod config;
+mod decoder;
+mod engine;
+#[cfg(target_os = "macos")]
+mod tap_macos;
+mod tone;
+mod trace;
+mod typer;
+
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, RwLock};
+
+use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, Submenu, SubmenuBuilder};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
+
+use config::{Config, Role, Shared};
+use tone::Tone;
+
+#[cfg(target_os = "macos")]
+use tap_macos::Target as CaptureTarget;
+
+const TRAY_ID: &str = "main";
+const OVERLAY: &str = "overlay";
+const OVERLAY_SIZE: (f64, f64) = (360.0, 84.0);
+
+#[derive(Clone, serde::Serialize)]
+struct OverlayState {
+    elements: String,
+    result: Option<String>,
+}
+
+/// A small transparent window near the bottom of the screen. It is created
+/// once and never takes focus or mouse clicks; the page inside shows and
+/// hides the pill, so keying never moves focus away from the app being typed into.
+fn create_overlay(app: &tauri::App) -> tauri::Result<()> {
+    let (w, h) = OVERLAY_SIZE;
+    let win = WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("index.html".into()))
+        .title("MorseKeys overlay")
+        .inner_size(w, h)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .build()?;
+    win.set_ignore_cursor_events(true)?;
+    if let Some(m) = win.primary_monitor()? {
+        let scale = m.scale_factor();
+        let size = m.size().to_logical::<f64>(scale);
+        let pos = m.position().to_logical::<f64>(scale);
+        win.set_position(LogicalPosition::new(
+            pos.x + (size.width - w) / 2.0,
+            pos.y + size.height - h - 120.0,
+        ))?;
+    }
+    Ok(())
+}
+
+struct State {
+    cfg: Shared,
+    path: PathBuf,
+    tone: Tone,
+    tx: Sender<engine::Msg>,
+}
+
+fn ms(c: &Config, units: f64) -> String {
+    format!("{} ms", (units * 1200.0 / c.wpm.max(1) as f64).round() as u64)
+}
+
+fn check(app: &AppHandle, id: String, text: String, on: bool) -> tauri::Result<CheckMenuItem<Wry>> {
+    CheckMenuItemBuilder::with_id(id, text).checked(on).build(app)
+}
+
+fn submenu(app: &AppHandle, title: String, items: Vec<CheckMenuItem<Wry>>) -> tauri::Result<Submenu<Wry>> {
+    let mut b = SubmenuBuilder::new(app, title);
+    for i in &items {
+        b = b.item(i);
+    }
+    b.build()
+}
+
+fn key_label(key: &str) -> String {
+    match key {
+        "" => "none".into(),
+        "left" => "← left arrow".into(),
+        "right" => "→ right arrow".into(),
+        "up" => "↑ up arrow".into(),
+        "down" => "↓ down arrow".into(),
+        "lctrl" => "left Ctrl".into(),
+        "rctrl" => "right Ctrl".into(),
+        "lshift" => "left Shift".into(),
+        "rshift" => "right Shift".into(),
+        "lalt" => "left Option".into(),
+        "ralt" => "right Option".into(),
+        "lcmd" => "left Command".into(),
+        "rcmd" => "right Command".into(),
+        k => k.to_string(),
+    }
+}
+
+fn keys_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
+    let mut b = SubmenuBuilder::new(app, "Keys");
+    for role in Role::ALL {
+        let title = format!("{}: {}", role.label(), key_label(c.keys.get(role)));
+        let sub = SubmenuBuilder::new(app, title)
+            .text(format!("bind:{}", role.id()), "Press a new key…")
+            .text(format!("unbind:{}", role.id()), "Clear")
+            .build()?;
+        b = b.item(&sub);
+    }
+    b.separator().text("bind:reset", "Reset keys to defaults").build()
+}
+
+fn active_title(c: &Config) -> &'static str {
+    #[cfg(target_os = "macos")]
+    if tap_macos::is_active(c) {
+        return "CW ●";
+    }
+    let _ = c;
+    "CW"
+}
+
+fn activate_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
+    let toggle = format!("Toggle key: {}", key_label(&c.toggle_key));
+    let title = match c.activate.as_str() {
+        "toggle" => format!("Activate with: {}", key_label(&c.toggle_key)),
+        "always" => "Activate with: always on".to_string(),
+        _ => "Activate with: Caps Lock".to_string(),
+    };
+    SubmenuBuilder::new(app, title)
+        .item(&check(app, "activate:caps".into(), "Caps Lock".into(), c.activate == "caps")?)
+        .item(&check(app, "activate:toggle".into(), toggle, c.activate == "toggle")?)
+        .item(&check(app, "activate:always".into(), "Always on".into(), c.activate == "always")?)
+        .separator()
+        .text("bindtoggle", "Set toggle key…")
+        .build()
+}
+
+fn start_capture(app: &AppHandle, state: &State, target: CaptureTarget, prompt: String) {
+    let _ = state.tx.send(engine::Msg::Reset);
+    #[cfg(target_os = "macos")]
+    tap_macos::capture(Some(target));
+    let _ = target;
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_title(Some(prompt));
+    }
+}
+
+fn refresh_menu(app: &AppHandle, c: &Config) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), build_menu(app, c)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
+    let mut modes = vec![];
+    for m in ["paddle", "straight", "both"] {
+        modes.push(check(app, format!("mode:{m}"), m.to_string(), c.mode == m)?);
+    }
+    let mut speeds = vec![];
+    for w in [8u32, 10, 12, 15, 18, 20, 22, 25, 30] {
+        speeds.push(check(app, format!("wpm:{w}"), format!("{w} wpm"), c.wpm == w)?);
+    }
+    let mut letters = vec![];
+    for g in [3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 15.0] {
+        letters.push(check(app, format!("letter:{g}"), format!("{g} dits ({})", ms(c, g)),
+                           (c.letter_gap - g).abs() < 1e-9)?);
+    }
+    let mut words = vec![check(app, "word:0".into(), "Off (use the space key)".into(),
+                               c.word_gap <= 0.0)?];
+    for g in [7.0, 10.0, 14.0, 20.0, 28.0, 40.0] {
+        words.push(check(app, format!("word:{g}"), format!("{g} dits ({})", ms(c, g)),
+                         (c.word_gap - g).abs() < 1e-9)?);
+    }
+    let mut holds = vec![check(app, "hold:off".into(), "Off".into(), !c.hold_repeat)?];
+    for d in [0u64, 150, 200, 250, 350, 500] {
+        let text = if d == 0 { "Immediately (real paddle)".to_string() } else { format!("After {d} ms") };
+        holds.push(check(app, format!("hold:{d}"), text, c.hold_repeat && c.hold_delay_ms == d)?);
+    }
+    let mut pitches = vec![];
+    for hz in [500u32, 600, 700, 800] {
+        pitches.push(check(app, format!("hz:{hz}"), format!("{hz} Hz"), c.tone_hz == hz)?);
+    }
+    let mut volumes = vec![];
+    for v in [25u32, 50, 75, 100] {
+        volumes.push(check(app, format!("vol:{v}"), format!("{v}%"), c.volume == v)?);
+    }
+
+    let word_title = if c.word_gap > 0.0 { ms(c, c.word_gap) } else { "off".into() };
+    let hold_title = if !c.hold_repeat {
+        "off".to_string()
+    } else if c.hold_delay_ms == 0 {
+        "immediately".to_string()
+    } else {
+        format!("{} ms", c.hold_delay_ms)
+    };
+
+    MenuBuilder::new(app)
+        .item(&activate_menu(app, c)?)
+        .item(&submenu(app, format!("Mode: {}", c.mode), modes)?)
+        .item(&submenu(app, format!("Speed: {} wpm", c.wpm), speeds)?)
+        .item(&submenu(app, format!("Letter pause: {}", ms(c, c.letter_gap)), letters)?)
+        .item(&submenu(app, format!("Auto space: {word_title}"), words)?)
+        .item(&submenu(app, format!("Hold to repeat: {hold_title}"), holds)?)
+        .item(&keys_menu(app, c)?)
+        .separator()
+        .item(&check(app, "upper".into(), "Capitals".into(), c.upper)?)
+        .item(&check(app, "overlay".into(), "Show keyed elements".into(), c.show_overlay)?)
+        .item(&check(app, "sidetone".into(), "Sidetone".into(), c.sidetone)?)
+        .item(&submenu(app, format!("Pitch: {} Hz", c.tone_hz), pitches)?)
+        .item(&submenu(app, format!("Volume: {}%", c.volume), volumes)?)
+        .separator()
+        .text("reset", "Reset to defaults")
+        .text("quit", "Quit MorseKeys")
+        .build()
+}
+
+fn on_menu(app: &AppHandle, id: &str, state: &State) {
+    if id == "quit" {
+        app.exit(0);
+        return;
+    }
+    let (key, value) = id.split_once(':').unwrap_or((id, ""));
+    if key == "bind" && value != "reset" {
+        // the next key pressed becomes this role's key; see the tap status callback
+        if let Some(role) = Role::from_id(value) {
+            start_capture(app, state, CaptureTarget::Role(role),
+                          format!("CW: press a key for {} (Esc cancels)", role.label()));
+        }
+        return;
+    }
+    let no_toggle_key = state.cfg.read().unwrap().toggle_key.is_empty();
+    if key == "bindtoggle" || (id == "activate:toggle" && no_toggle_key) {
+        start_capture(app, state, CaptureTarget::Toggle,
+                      "CW: press the key that turns Morse on/off (Esc cancels)".to_string());
+        return;
+    }
+    let snapshot = {
+        let mut c = state.cfg.write().unwrap();
+        match key {
+            "bind" => c.keys = config::Keys::default(),
+            "unbind" => match Role::from_id(value) {
+                Some(role) => c.keys.set(role, String::new()),
+                None => return,
+            },
+            "mode" => c.mode = value.to_string(),
+            "activate" => c.activate = value.to_string(),
+            "wpm" => c.wpm = value.parse().unwrap_or(c.wpm),
+            "letter" => c.letter_gap = value.parse().unwrap_or(c.letter_gap),
+            "word" => c.word_gap = value.parse().unwrap_or(c.word_gap),
+            "hold" => match value.parse() {
+                Ok(d) => {
+                    c.hold_repeat = true;
+                    c.hold_delay_ms = d;
+                }
+                Err(_) => c.hold_repeat = false,
+            },
+            "hz" => c.tone_hz = value.parse().unwrap_or(c.tone_hz),
+            "vol" => c.volume = value.parse().unwrap_or(c.volume),
+            "upper" => c.upper = !c.upper,
+            "overlay" => c.show_overlay = !c.show_overlay,
+            "sidetone" => c.sidetone = !c.sidetone,
+            "reset" => *c = Config::default(),
+            _ => return,
+        }
+        c.clone()
+    };
+    snapshot.save(&state.path);
+    state.tone.configure(&snapshot);
+    let _ = state.tx.send(engine::Msg::Reset);
+    // rebuild so titles and check marks show the new values
+    refresh_menu(app, &snapshot);
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_title(Some(active_title(&snapshot)));
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let path = app.path().app_config_dir()?.join("config.json");
+            let cfg: Shared = Arc::new(RwLock::new(Config::load(&path)));
+            let snapshot = cfg.read().unwrap().clone();
+
+            let tone = Tone::spawn();
+            tone.configure(&snapshot);
+            create_overlay(app)?;
+            let (overlay_app, overlay_cfg) = (app.handle().clone(), cfg.clone());
+            let tx = engine::spawn(cfg.clone(), tone.clone(), move |elements, result| {
+                let show = overlay_cfg.read().unwrap().show_overlay;
+                let state = OverlayState {
+                    elements: if show { elements.to_string() } else { String::new() },
+                    result: result.map(str::to_string),
+                };
+                let _ = overlay_app.emit(OVERLAY, state);
+            });
+
+            let menu = build_menu(app.handle(), &snapshot)?;
+            let state = State { cfg: cfg.clone(), path: path.clone(), tone, tx: tx.clone() };
+            TrayIconBuilder::with_id(TRAY_ID)
+                .title("CW")
+                .menu(&menu)
+                .on_menu_event(move |app, event| on_menu(app, event.id().as_ref(), &state))
+                .build(app)?;
+
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                let cfg2 = cfg.clone();
+                tap_macos::start(cfg, tx, move |status| {
+                    println!("status: {status:?}");
+                    let title = match status {
+                        tap_macos::Status::NoPermission => "CW ⚠",
+                        tap_macos::Status::Active(true) => "CW ●",
+                        tap_macos::Status::Active(false) => "CW",
+                        tap_macos::Status::Captured(target, key) => {
+                            // menus must be rebuilt on the main thread
+                            let (cfg, path, app) = (cfg2.clone(), path.clone(), handle.clone());
+                            let _ = handle.run_on_main_thread(move || {
+                                let snapshot = {
+                                    let mut c = cfg.write().unwrap();
+                                    match (target, key) {
+                                        (CaptureTarget::Role(role), Some(key)) => c.keys.set(role, key),
+                                        (CaptureTarget::Toggle, Some(key)) => {
+                                            c.toggle_key = key;
+                                            c.activate = "toggle".into();
+                                        }
+                                        (_, None) => {}
+                                    }
+                                    c.clone()
+                                };
+                                snapshot.save(&path);
+                                refresh_menu(&app, &snapshot);
+                                if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                                    let _ = tray.set_title(Some(active_title(&snapshot)));
+                                }
+                            });
+                            return;
+                        }
+                    };
+                    if let Some(tray) = handle.tray_by_id(TRAY_ID) {
+                        let _ = tray.set_title(Some(title));
+                    }
+                });
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building MorseKeys")
+        .run(|_app, event| {
+            // a tray app has no windows; only quit when asked to
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}

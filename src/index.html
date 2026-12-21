@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>MorseKeys overlay</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      body { display: flex; align-items: center; justify-content: center;
+             font: 600 30px/1 -apple-system, "Segoe UI", system-ui, sans-serif; }
+      #pill { display: none; align-items: center; gap: 14px; padding: 12px 22px;
+              border-radius: 14px; background: rgba(0, 0, 0, 0.78); color: #fff;
+              white-space: nowrap; user-select: none; }
+      #pill.on { display: flex; }
+      #elements { letter-spacing: 6px; }
+      #result { color: #7dd3fc; }
+      #result.bad { color: #fca5a5; }
+      #result:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="pill"><span id="elements"></span><span id="result"></span></div>
+    <script>
+      const pill = document.getElementById("pill");
+      const elements = document.getElementById("elements");
+      const result = document.getElementById("result");
+      let timer = null;
+
+      function render({ elements: els, result: res }) {
+        clearTimeout(timer);
+        if (!els) { pill.classList.remove("on"); return; }
+        elements.textContent = els.replace(/\./g, "•").replace(/-/g, "–");
+        result.textContent = res ? "→ " + res : "";
+        result.classList.toggle("bad", res === "?");
+        pill.classList.add("on");
+        // a finished letter lingers briefly, then clears
+        if (res) timer = setTimeout(() => pill.classList.remove("on"), 700);
+      }
+
+      window.__TAURI__.event.listen("overlay", (e) => render(e.payload));
+    </script>
+  </body>
+</html>

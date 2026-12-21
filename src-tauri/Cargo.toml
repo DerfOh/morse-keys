@@ -1,0 +1,28 @@
+[package]
+name = "morse-keys"
+version = "0.1.0"
+description = "Type Morse code on your keyboard, system-wide"
+edition = "2024"
+
+[lib]
+name = "morse_keys_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.15"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+enigo = "0.3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
