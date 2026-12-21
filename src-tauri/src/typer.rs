@@ -64,7 +64,27 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod imp {
+    /// Types through the key hook's virtual keyboard; see tap_linux.rs.
+    pub struct Typer;
+
+    impl Typer {
+        pub fn new() -> Typer {
+            Typer
+        }
+
+        pub fn text(&mut self, s: &str) {
+            crate::tap_linux::type_text(s);
+        }
+
+        pub fn backspace(&mut self) {
+            crate::tap_linux::backspace();
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 mod imp {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 

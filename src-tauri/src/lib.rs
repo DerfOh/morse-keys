@@ -7,6 +7,8 @@ mod engine;
 mod hook;
 #[cfg(target_os = "macos")]
 mod tap_macos;
+#[cfg(target_os = "linux")]
+mod tap_linux;
 #[cfg(target_os = "windows")]
 mod tap_windows;
 mod tone;
@@ -30,21 +32,34 @@ use tone::Tone;
 use hook::Target as CaptureTarget;
 #[cfg(target_os = "macos")]
 use tap_macos as tap;
+#[cfg(target_os = "linux")]
+use tap_linux as tap;
 #[cfg(target_os = "windows")]
 use tap_windows as tap;
 
 const TRAY_ID: &str = "main";
 const OVERLAY: &str = "overlay";
-const ACCESSIBILITY_PANE: &str =
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+/// Where the "permission needed" menu item takes the user, and what it says.
+#[cfg(target_os = "macos")]
+const PERMISSION: (&str, &str, &str) = (
+    "⚠ Allow Accessibility access…",
+    "open",
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+);
+#[cfg(not(target_os = "macos"))]
+const PERMISSION: (&str, &str, &str) = (
+    "⚠ Keyboard access needed: show setup steps…",
+    "xdg-open",
+    "https://github.com/DerfOh/morse-keys#linux-experimental",
+);
 
 /// Whether the menu currently shows the "allow Accessibility" item.
 static PERMISSION_ITEM: AtomicBool = AtomicBool::new(false);
 
 fn has_permission() -> bool {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     return tap::has_permission();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     true
 }
 const OVERLAY_SIZE: (f64, f64) = (360.0, 84.0);
@@ -70,6 +85,7 @@ fn set_tray_text(app: &AppHandle, text: &str) {
 /// A small transparent window near the bottom of the screen. It is created
 /// once and never takes focus or mouse clicks; the page inside shows and
 /// hides the pill, so keying never moves focus away from the app being typed into.
+#[cfg(not(target_os = "linux"))]
 fn create_overlay(app: &tauri::App) -> tauri::Result<()> {
     let (w, h) = OVERLAY_SIZE;
     let win = WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("index.html".into()))
@@ -157,7 +173,7 @@ fn keys_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
 }
 
 fn active_title(c: &Config) -> &'static str {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     if tap::is_active(c) {
         return "CW ●";
     }
@@ -183,7 +199,7 @@ fn activate_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
 
 fn start_capture(app: &AppHandle, state: &State, target: CaptureTarget, prompt: String) {
     let _ = state.tx.send(engine::Msg::Reset);
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     tap::capture(Some(target));
     let _ = target;
     // the Windows tray has no text, so the prompt goes on screen instead
@@ -249,11 +265,11 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
     PERMISSION_ITEM.store(needs_permission, Ordering::Relaxed);
     let mut menu = MenuBuilder::new(app);
     if needs_permission {
-        menu = menu.text("perm", "⚠ Allow Accessibility access…").separator();
+        menu = menu.text("perm", PERMISSION.0).separator();
     }
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
 
-    menu
+    let menu = menu
         .item(&activate_menu(app, c)?)
         .item(&submenu(app, format!("Mode: {}", c.mode), modes)?)
         .item(&submenu(app, format!("Speed: {} wpm", c.wpm), speeds)?)
@@ -262,8 +278,10 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         .item(&submenu(app, format!("Hold to repeat: {hold_title}"), holds)?)
         .item(&keys_menu(app, c)?)
         .separator()
-        .item(&check(app, "upper".into(), "Capitals".into(), c.upper)?)
-        .item(&check(app, "overlay".into(), "Show keyed elements".into(), c.show_overlay)?)
+        .item(&check(app, "upper".into(), "Capitals".into(), c.upper)?);
+    #[cfg(not(target_os = "linux"))]
+    let menu = menu.item(&check(app, "overlay".into(), "Show keyed elements".into(), c.show_overlay)?);
+    menu
         .item(&check(app, "sidetone".into(), "Sidetone".into(), c.sidetone)?)
         .item(&submenu(app, format!("Pitch: {} Hz", c.tone_hz), pitches)?)
         .item(&submenu(app, format!("Volume: {}%", c.volume), volumes)?)
@@ -280,7 +298,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
         return;
     }
     if id == "perm" {
-        let _ = std::process::Command::new("open").arg(ACCESSIBILITY_PANE).spawn();
+        let _ = std::process::Command::new(PERMISSION.1).arg(PERMISSION.2).spawn();
         return;
     }
     if id == "autostart" {
@@ -357,6 +375,9 @@ pub fn run() {
 
             let tone = Tone::spawn();
             tone.configure(&snapshot);
+            // not on Linux yet: a Wayland desktop may give the overlay keyboard
+            // focus, which would take typing away from the app being keyed into
+            #[cfg(not(target_os = "linux"))]
             create_overlay(app)?;
             let (overlay_app, overlay_cfg) = (app.handle().clone(), cfg.clone());
             let tx = engine::spawn(cfg.clone(), tone.clone(), move |elements, result| {
@@ -382,7 +403,7 @@ pub fn run() {
                 .on_menu_event(move |app, event| on_menu(app, event.id().as_ref(), &state))
                 .build(app)?;
 
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             {
                 let handle = app.handle().clone();
                 let cfg2 = cfg.clone();
