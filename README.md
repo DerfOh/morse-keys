@@ -4,8 +4,8 @@ Key Morse code on your keyboard and have the decoded text typed into whatever
 app is focused. MorseKeys lives in the menu bar (`CW`) and works system-wide.
 
 **Status: alpha.** Works on macOS (Apple Silicon and Intel). A Windows version
-builds but has not been tried on a real machine yet; testers are welcome.
-Linux is planned.
+and a Linux version build but have not been tried on real machines yet;
+testers are welcome.
 
 **[Download the latest release](https://github.com/DerfOh/morse-keys/releases/latest)**
 · [Website](https://derfoh.github.io/morse-keys/)
@@ -58,6 +58,38 @@ Windows SmartScreen will warn before running it.
 MorseKeys appears as an icon in the system tray; its tooltip shows whether
 keying is on. No special permission is needed.
 
+### Linux (experimental)
+
+Not in a published release yet; the packages (`.deb`, `.rpm`, `.AppImage`) are
+attached to each run of the
+[Release workflow](https://github.com/DerfOh/morse-keys/actions/workflows/release.yml)
+as `MorseKeys-linux`.
+
+MorseKeys reads the keyboard at device level, so it works the same under
+Wayland and X11, but it needs a one-time setup to be allowed to do that:
+
+```sh
+sudo usermod -aG input $USER
+echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/99-morsekeys.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Then log out and back in (or reboot). Be aware that membership of the `input`
+group lets any program you run read the keyboard, not only MorseKeys.
+
+The tray icon shows `CW ⚠` and a "Keyboard access needed" menu item until the
+setup is done. Things to know on Linux for now:
+
+- While MorseKeys runs, your keyboard reaches other apps through a virtual
+  keyboard. Quitting MorseKeys returns it to normal.
+- Decoded text is typed as US-layout key presses, so other keyboard layouts
+  will get wrong characters.
+- There is no on-screen overlay yet.
+- The keyboard's Caps Lock light may not follow Caps Lock while MorseKeys runs.
+- The tray icon needs `libayatana-appindicator` installed, and on GNOME an
+  AppIndicator extension (Ubuntu has one built in).
+
 ## Limits
 
 - macOS does not let any app read keys in password fields; keying does
@@ -81,7 +113,7 @@ Set `MORSEKEYS_TRACE=/path/to/file` to log keyer timing for debugging.
 
 - `src-tauri/src/engine.rs`: the keyer (timing, paddle logic, letter and word gaps)
 - `src-tauri/src/decoder.rs`: element pattern to character
-- `src-tauri/src/tap_macos.rs`, `tap_windows.rs`: the key hook for each system
+- `src-tauri/src/tap_macos.rs`, `tap_windows.rs`, `tap_linux.rs`: the key hook for each system
 - `src-tauri/src/typer.rs`: types decoded text into the focused app
 - `src-tauri/src/tone.rs`: sidetone
 - `src-tauri/src/lib.rs`: menu bar, settings, overlay window
