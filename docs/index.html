@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MorseKeys: key Morse code on your keyboard</title>
+<meta name="description" content="A menu bar app that turns your keyboard into a Morse key and types the decoded text into any app.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<style>
+  :root {
+    --bg: #14171b; --panel: #1b1f24; --line: #2b3138;
+    --text: #e8e6e1; --muted: #9aa1a9; --amber: #f5a623;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f4ef; --panel: #ffffff; --line: #dedad2;
+            --text: #1b1f24; --muted: #5d646c; --amber: #b86e00; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 4rem 1.5rem 5rem; }
+  header { text-align: center; margin-bottom: 3.5rem; }
+  header img { width: 112px; height: 112px; }
+  h1 { font-size: 2.6rem; letter-spacing: -0.02em; margin: 0.5rem 0 0.25rem; }
+  .tagline { font-size: 1.2rem; color: var(--muted); margin: 0 auto 1.75rem; max-width: 32rem; }
+  .button { display: inline-block; background: var(--amber); color: #14171b; font-weight: 650;
+            padding: 0.7rem 1.4rem; border-radius: 999px; text-decoration: none; }
+  .button:hover { filter: brightness(1.08); }
+  .note { color: var(--muted); font-size: 0.9rem; margin-top: 0.9rem; }
+  h2 { font-size: 1.3rem; margin: 3rem 0 0.75rem; }
+  a { color: var(--amber); }
+  code, kbd { font-family: var(--mono); font-size: 0.9em; }
+  kbd { background: var(--panel); border: 1px solid var(--line); border-bottom-width: 2px;
+        border-radius: 6px; padding: 0.1em 0.5em; white-space: nowrap; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+        padding: 0.9rem 1.1rem; overflow-x: auto; }
+  .demo { background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+          padding: 1.5rem; text-align: center; }
+  .demo .elements { font-family: var(--mono); font-size: 1.8rem; color: var(--amber);
+                    min-height: 2.9rem; letter-spacing: 0.15em; }
+  .demo .typed { font-family: var(--mono); font-size: 1.15rem; min-height: 1.9rem; }
+  .demo .typed::after { content: "▏"; color: var(--muted); }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem 1rem; align-items: baseline; }
+  ul, ol { padding-left: 1.3rem; }
+  li { margin: 0.35rem 0; }
+  footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--line);
+           color: var(--muted); font-size: 0.9rem; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.svg" alt="MorseKeys icon: CW in Morse code">
+    <h1>MorseKeys</h1>
+    <p class="tagline">Key Morse code on your keyboard. The decoded text is typed into whatever app you're using.</p>
+    <a class="button" href="https://github.com/DerfOh/morse-keys/releases/latest">Download for macOS</a>
+    <p class="note">Alpha · Apple Silicon Macs · free and open source ·
+      <a href="https://github.com/DerfOh/morse-keys">source on GitHub</a></p>
+  </header>
+
+  <div class="demo" aria-label="Demonstration: Morse elements being keyed and decoded into text">
+    <div class="elements" id="elements"></div>
+    <div class="typed" id="typed"></div>
+  </div>
+
+  <h2>How it works</h2>
+  <p>MorseKeys sits in the menu bar as <code>CW</code>. Turn Caps Lock on and the arrow keys become a Morse key. Turn it off and they are arrow keys again.</p>
+  <div class="keys">
+    <kbd>←</kbd><span>dit</span>
+    <kbd>→</kbd><span>dah</span>
+    <kbd>↓</kbd><span>space</span>
+    <kbd>↑</kbd><span>delete the last character</span>
+  </div>
+
+  <h2>Features</h2>
+  <ul>
+    <li>Works in any app: editors, browsers, chat, logging software.</li>
+    <li>Iambic paddle, straight key, or both. Hold a paddle to repeat.</li>
+    <li>Sidetone with adjustable pitch and volume.</li>
+    <li>On-screen display of the elements as you key them.</li>
+    <li>Speed from 8 to 30 wpm, with adjustable letter pause and optional automatic word spaces.</li>
+    <li>Rebind every key, including modifier keys such as left and right Ctrl as paddles.</li>
+    <li>Switch keying on with Caps Lock, a toggle key of your choice, or leave it always on.</li>
+    <li>Eight dits, the error signal, deletes the last character.</li>
+  </ul>
+
+  <h2>Install</h2>
+  <ol>
+    <li><a href="https://github.com/DerfOh/morse-keys/releases/latest">Download the <code>.dmg</code></a>, open it and drag MorseKeys to Applications.</li>
+    <li>The alpha is not signed with an Apple developer certificate, so macOS blocks it the first time. Allow it under <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>, or run:
+      <pre><code>xattr -dr com.apple.quarantine /Applications/MorseKeys.app</code></pre></li>
+    <li>Start MorseKeys and allow it under <strong>Privacy &amp; Security → Accessibility</strong>. It needs this to read your keying and type the decoded text. The menu bar shows <code>CW ⚠</code> until you do.</li>
+  </ol>
+
+  <h2>What's next</h2>
+  <p>Windows and Linux support, and input from a physical key. Bug reports and ideas are welcome in the <a href="https://github.com/DerfOh/morse-keys/issues">issue tracker</a>.</p>
+
+  <footer>MorseKeys is released under the MIT licence. 73.</footer>
+</main>
+<script>
+  // Plays "cq cq de morsekeys" as it would look while keying.
+  const MORSE = { c: "-.-.", q: "--.-", d: "-..", e: ".", m: "--", o: "---", r: ".-.",
+                  s: "...", k: "-.-", y: "-.--" };
+  const TEXT = "cq cq de morsekeys";
+  const elements = document.getElementById("elements");
+  const typed = document.getElementById("typed");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const show = p => p.replace(/\./g, "•").replace(/-/g, "–");
+
+  async function play() {
+    if (still) { typed.textContent = TEXT; elements.textContent = show(MORSE.s); return; }
+    for (;;) {
+      typed.textContent = "";
+      for (const ch of TEXT) {
+        if (ch === " ") { typed.textContent += " "; await wait(350); continue; }
+        let pattern = "";
+        for (const el of MORSE[ch]) {
+          pattern += el;
+          elements.textContent = show(pattern);
+          await wait(el === "." ? 130 : 260);
+        }
+        await wait(220);
+        typed.textContent += ch;
+        elements.textContent = "";
+      }
+      await wait(2500);
+    }
+  }
+  play();
+</script>
+</body>
+</html>

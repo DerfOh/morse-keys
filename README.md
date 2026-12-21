@@ -6,6 +6,9 @@ app is focused. MorseKeys lives in the menu bar (`CW`) and works system-wide.
 **Status: alpha.** macOS on Apple Silicon only for now. Windows and Linux are
 planned.
 
+**[Download the latest release](https://github.com/DerfOh/morse-keys/releases/latest)**
+· [Website](https://derfoh.github.io/morse-keys/)
+
 ## What it does
 
 - Turn Caps Lock on, then key on the arrow keys: left = dit, right = dah,
@@ -20,7 +23,8 @@ planned.
 
 ## Install (macOS)
 
-1. Open `MorseKeys_<version>_aarch64.dmg` and drag MorseKeys to Applications.
+1. Download `MorseKeys_<version>_aarch64.dmg` from the
+   [releases page](https://github.com/DerfOh/morse-keys/releases/latest), open it and drag MorseKeys to Applications.
 2. The alpha is not signed with an Apple developer certificate, so macOS will
    refuse to open it at first. Either allow it under **System Settings →
    Privacy & Security → Open Anyway**, or run:
@@ -69,3 +73,12 @@ Set `MORSEKEYS_TRACE=/path/to/file` to log keyer timing for debugging.
 - `src-tauri/src/tone.rs`: sidetone
 - `src-tauri/src/lib.rs`: menu bar, settings, overlay window
 - `src/index.html`: the overlay
+
+## Feedback
+
+Bug reports and ideas are welcome in the
+[issue tracker](https://github.com/DerfOh/morse-keys/issues).
+
+## Licence
+
+[MIT](LICENSE)
