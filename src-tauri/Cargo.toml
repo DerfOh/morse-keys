@@ -1,6 +1,6 @@
 [package]
 name = "morse-keys"
-version = "0.1.0"
+version = "0.1.1"
 description = "Type Morse code on your keyboard, system-wide"
 edition = "2024"
 
