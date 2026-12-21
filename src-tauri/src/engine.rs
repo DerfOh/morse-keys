@@ -17,8 +17,6 @@ pub enum Msg {
     Up(Role),
     /// Drop whatever is being keyed (Caps Lock went off, settings changed).
     Reset,
-    /// A character decoded elsewhere (a hardware keyer), to be typed as is.
-    Typed(char),
 }
 
 /// `display(elements, result)` is called whenever the letter being keyed
@@ -142,18 +140,6 @@ impl Engine {
         let now = Instant::now();
         match msg {
             Msg::Reset => self.reset(),
-            Msg::Typed(ch) => {
-                let lower = ch.to_ascii_lowercase().to_string();
-                // show it the way a keyed letter is shown
-                if let Some((pattern, _)) = decoder::TABLE.iter().find(|(_, c)| *c == lower) {
-                    (self.display)(pattern, Some(&lower));
-                }
-                if self.cfg.read().unwrap().upper {
-                    self.type_text(&lower.to_uppercase());
-                } else {
-                    self.type_text(&lower);
-                }
-            }
             Msg::Down(Role::Backspace) => {
                 self.letter = None;
                 self.word = None;

@@ -1,9 +1,11 @@
-//! Input from a K1EL WinKeyer (WKmini, WKUSB and so on). The keyer reads the
-//! paddle or straight key itself and, with "paddle echo" switched on, reports
-//! each finished character over its USB serial port. Those characters are
-//! typed into the focused app just like ones keyed on the keyboard.
+//! Input from a K1EL WinKeyer (WKmini, WKUSB and so on) used as a paddle
+//! interface. The keyer is told to report raw paddle presses and to send
+//! nothing itself, so its paddle behaves exactly like the dit and dah keys on
+//! the keyboard: MorseKeys does the keying, sidetone and decoding.
 //!
-//! Protocol: K1EL WK3 datasheet (1200 baud, 8 data bits, 2 stop bits).
+//! Protocol: K1EL WK3 datasheet (1200 baud, 8 data bits, 2 stop bits). The
+//! paddle status byte is not described there; on a WKmini (firmware 31) it is
+//! 0b110111xy, x = dit paddle down, y = dah paddle down.
 
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,21 +16,27 @@ use std::time::{Duration, Instant};
 
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 
-use crate::config::{Config, Shared};
+use crate::config::{Config, Role, Shared};
 use crate::engine::Msg;
 use crate::trace;
 
 const ADMIN: u8 = 0x00;
 const HOST_OPEN: u8 = 0x02;
 const HOST_CLOSE: u8 = 0x03;
-const SET_SPEED: u8 = 0x02;
+const SET_WK3_MODE: u8 = 0x14;
+const LOAD_X2MODE: u8 = 0x16;
+/// Report paddle presses, and do not send anything for them ("paddle mute").
+const X2_PADDLE_STATUS_MUTED: u8 = 0x82;
 const SET_PINCFG: u8 = 0x09;
-const SET_MODE: u8 = 0x0E;
-const MODE_PADDLE_ECHO: u8 = 0x40;
-const MODE_BUG: u8 = 0x30;
-/// Sidetone on, key and PTT outputs off: keying here must not key a
-/// transmitter that happens to be plugged into the keyer.
-const PINCFG_NO_KEYING: u8 = 0x02;
+/// Key and PTT outputs off: keying here must not key a transmitter that
+/// happens to be plugged into the keyer.
+const PINCFG_NO_KEYING: u8 = 0x00;
+const PADDLE_TAG: u8 = 0xDC;
+const PADDLE_DIT: u8 = 0x02;
+const PADDLE_DAH: u8 = 0x01;
+/// The keyer reports every press as press, release, press within about
+/// 20 ms. A release only counts once it has lasted this long.
+const RELEASE_SETTLE: Duration = Duration::from_millis(25);
 
 static STATUS: Mutex<String> = Mutex::new(String::new());
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -53,30 +61,34 @@ pub fn ports() -> Vec<String> {
     names
 }
 
-/// Mode register for the current settings: echo what is keyed, and treat the
-/// input as a straight key when MorseKeys is in straight-key mode.
-fn mode_byte(cfg: &Config) -> u8 {
-    MODE_PADDLE_ECHO | if cfg.mode == "straight" { MODE_BUG } else { 0 }
-}
-
-fn speed_byte(cfg: &Config) -> u8 {
-    cfg.wpm.clamp(5, 99) as u8
+/// Which keyer input a paddle contact drives. A straight key plugged into
+/// the keyer closes one of the two contacts, so either one keys it.
+fn role_for(cfg: &Config, dit: bool) -> Role {
+    if cfg.mode == "straight" {
+        Role::Straight
+    } else if dit {
+        Role::Dit
+    } else {
+        Role::Dah
+    }
 }
 
 struct Link {
     name: String,
     port: Box<dyn SerialPort>,
-    mode: u8,
-    speed: u8,
+    /// What each contact is currently keying: [dit, dah].
+    down: [Option<Role>; 2],
+    /// A reported release that has not lasted long enough to count yet.
+    releasing: [Option<Instant>; 2],
 }
 
-fn connect(name: &str, cfg: &Config) -> Result<(Link, u8), String> {
+fn connect(name: &str) -> Result<(Link, u8), String> {
     let mut port = serialport::new(name, 1200)
         .data_bits(DataBits::Eight)
         .stop_bits(StopBits::Two)
         .parity(Parity::None)
         .flow_control(FlowControl::None)
-        .timeout(Duration::from_millis(100))
+        .timeout(Duration::from_millis(10))
         .open()
         .map_err(|e| format!("cannot open port ({e})"))?;
     let io = |e: std::io::Error| format!("port error ({e})");
@@ -102,10 +114,10 @@ fn connect(name: &str, cfg: &Config) -> Result<(Link, u8), String> {
         }
     };
 
-    let (mode, speed) = (mode_byte(cfg), speed_byte(cfg));
-    port.write_all(&[SET_MODE, mode, SET_SPEED, speed, SET_PINCFG, PINCFG_NO_KEYING]).map_err(io)?;
+    port.write_all(&[ADMIN, SET_WK3_MODE, ADMIN, LOAD_X2MODE, X2_PADDLE_STATUS_MUTED,
+                     SET_PINCFG, PINCFG_NO_KEYING]).map_err(io)?;
     trace::log(|| format!("winkeyer open {name} version {version}"));
-    Ok((Link { name: name.to_string(), port, mode, speed }, version))
+    Ok((Link { name: name.to_string(), port, down: [None, None], releasing: [None, None] }, version))
 }
 
 fn close(link: &mut Link) {
@@ -159,7 +171,7 @@ pub fn spawn(cfg: Shared, tx: Sender<Msg>, changed: impl Fn() + Send + 'static) 
                 continue;
             }
             if link.is_none() {
-                match connect(want, &snapshot) {
+                match connect(want) {
                     Ok((l, version)) => {
                         set_status(format!("Connected (firmware {version})"));
                         link = Some(l);
@@ -174,32 +186,48 @@ pub fn spawn(cfg: Shared, tx: Sender<Msg>, changed: impl Fn() + Send + 'static) 
             }
             let l = link.as_mut().unwrap();
 
-            // keep the keyer's speed and key type in step with the menu
-            let (mode, speed) = (mode_byte(&snapshot), speed_byte(&snapshot));
-            if (mode, speed) != (l.mode, l.speed)
-                && l.port.write_all(&[SET_MODE, mode, SET_SPEED, speed]).is_ok()
-            {
-                l.mode = mode;
-                l.speed = speed;
-            }
-
+            let mut lost = false;
             match l.port.read(&mut buf) {
                 Ok(n) => {
                     for &b in &buf[..n] {
                         trace::log(|| format!("winkeyer byte {b:#04x}"));
-                        // bytes with the top bit set are status and speed-pot reports
-                        if b & 0x80 == 0 && (b == b' ' || b.is_ascii_graphic()) {
-                            let _ = tx.send(Msg::Typed(b as char));
+                        if b & 0xFC != PADDLE_TAG {
+                            continue; // ordinary status reports
+                        }
+                        for (i, bit) in [PADDLE_DIT, PADDLE_DAH].into_iter().enumerate() {
+                            if b & bit == 0 {
+                                if l.down[i].is_some() && l.releasing[i].is_none() {
+                                    l.releasing[i] = Some(Instant::now() + RELEASE_SETTLE);
+                                }
+                                continue;
+                            }
+                            l.releasing[i] = None;
+                            if l.down[i].is_none() {
+                                let role = role_for(&snapshot, i == 0);
+                                l.down[i] = Some(role);
+                                let _ = tx.send(Msg::Down(role));
+                            }
                         }
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::TimedOut => {}
                 Err(e) => {
                     trace::log(|| format!("winkeyer read failed: {e}"));
-                    link = None;
-                    set_status("Not connected: keyer unplugged?".into());
-                    pause(2000);
+                    lost = true;
                 }
+            }
+            for i in 0..2 {
+                if l.releasing[i].is_some_and(|at| Instant::now() >= at) || (lost && l.down[i].is_some()) {
+                    l.releasing[i] = None;
+                    if let Some(role) = l.down[i].take() {
+                        let _ = tx.send(Msg::Up(role));
+                    }
+                }
+            }
+            if lost {
+                link = None;
+                set_status("Not connected: keyer unplugged?".into());
+                pause(2000);
             }
         }
     });
