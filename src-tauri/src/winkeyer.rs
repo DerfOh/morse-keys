@@ -66,7 +66,7 @@ pub fn ports() -> Vec<String> {
 fn role_for(cfg: &Config, dit: bool) -> Role {
     if cfg.mode == "straight" {
         Role::Straight
-    } else if dit {
+    } else if dit != cfg.winkeyer_reverse {
         Role::Dit
     } else {
         Role::Dah

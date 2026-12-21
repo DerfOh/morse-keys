@@ -105,8 +105,9 @@ pub struct Config {
     pub word_gap: f64,
     pub hold_repeat: bool,
     pub hold_delay_ms: u64,
-    /// What pressing both paddles together does: "space" types a space,
-    /// "iambic" alternates dits and dahs.
+    /// What pressing both paddles together does: "space" types a space;
+    /// "iambic_a" and "iambic_b" alternate dits and dahs. In mode B, letting
+    /// go of both paddles during an element adds one more, opposite element.
     pub squeeze: String,
     pub upper: bool,
     /// Show the elements keyed so far in a small on-screen overlay.
@@ -117,6 +118,8 @@ pub struct Config {
     pub volume: u32,
     /// Serial port of a K1EL WinKeyer to take keying from. Empty = none.
     pub winkeyer_port: String,
+    /// Swap the dit and dah contacts of the keyer's paddle.
+    pub winkeyer_reverse: bool,
     pub keys: Keys,
 }
 
@@ -138,6 +141,7 @@ impl Default for Config {
             tone_hz: 600,
             volume: 50,
             winkeyer_port: String::new(),
+            winkeyer_reverse: false,
             keys: Keys::default(),
         }
     }

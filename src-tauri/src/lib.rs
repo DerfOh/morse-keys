@@ -221,7 +221,10 @@ fn winkeyer_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
     for port in ports {
         menu = menu.item(&check(app, format!("wk:{port}"), short(&port), c.winkeyer_port == port)?);
     }
-    menu.separator().text("wkscan", "Look for ports again").build()
+    menu.separator()
+        .item(&check(app, "wkreverse".into(), "Reverse paddles".into(), c.winkeyer_reverse)?)
+        .text("wkscan", "Look for ports again")
+        .build()
 }
 
 fn start_capture(app: &AppHandle, state: &State, target: CaptureTarget, prompt: String) {
@@ -270,11 +273,19 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         let text = if d == 0 { "Immediately (real paddle)".to_string() } else { format!("After {d} ms") };
         holds.push(check(app, format!("hold:{d}"), text, c.hold_repeat && c.hold_delay_ms == d)?);
     }
+    // settings saved before mode B existed say just "iambic"
+    let iambic_a = c.squeeze != "space" && c.squeeze != "iambic_b";
     let squeezes = vec![
         check(app, "squeeze:space".into(), "Type a space".into(), c.squeeze == "space")?,
-        check(app, "squeeze:iambic".into(), "Alternate dits and dahs (iambic)".into(), c.squeeze != "space")?,
+        check(app, "squeeze:iambic_a".into(), "Iambic A (alternate dits and dahs)".into(), iambic_a)?,
+        check(app, "squeeze:iambic_b".into(),
+              "Iambic B (alternate, plus one more on release)".into(), c.squeeze == "iambic_b")?,
     ];
-    let squeeze_title = if c.squeeze == "space" { "space" } else { "iambic" };
+    let squeeze_title = match c.squeeze.as_str() {
+        "space" => "space",
+        "iambic_b" => "iambic B",
+        _ => "iambic A",
+    };
     let mut pitches = vec![];
     for hz in [500u32, 600, 700, 800] {
         pitches.push(check(app, format!("hz:{hz}"), format!("{hz} Hz"), c.tone_hz == hz)?);
@@ -373,6 +384,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
             "mode" => c.mode = value.to_string(),
             "activate" => c.activate = value.to_string(),
             "squeeze" => c.squeeze = value.to_string(),
+            "wkreverse" => c.winkeyer_reverse = !c.winkeyer_reverse,
             "wk" => c.winkeyer_port = value.to_string(),
             "wpm" => c.wpm = value.parse().unwrap_or(c.wpm),
             "letter" => c.letter_gap = value.parse().unwrap_or(c.letter_gap),

@@ -62,6 +62,9 @@ struct Engine {
     /// How many elements the letter had when the first paddle went down, so
     /// a squeeze can take back what that paddle keyed.
     squeeze_base: usize,
+    /// Both paddles were down at some point during the current element
+    /// (what iambic mode B remembers).
+    squeezed: bool,
     playing: bool,
     queued: Option<char>,
     last: char,
@@ -102,6 +105,7 @@ impl Engine {
             buffer: String::new(),
             held: [None, None],
             squeeze_base: 0,
+            squeezed: false,
             playing: false,
             queued: None,
             last: '.',
@@ -194,6 +198,7 @@ impl Engine {
                 }
                 self.held[i] = Some(now);
                 if self.playing {
+                    self.squeezed |= other.is_some();
                     self.queued = Some(ELEMENTS[i]);
                 } else {
                     self.start_element(ELEMENTS[i], false);
@@ -244,6 +249,7 @@ impl Engine {
         self.held = [None, None];
         self.hold = [None, None];
         self.playing = false;
+        self.squeezed = false;
         self.auto_at = None;
         self.queued = None;
         self.done = None;
@@ -261,6 +267,7 @@ impl Engine {
         self.held = [None, None];
         self.hold = [None, None];
         self.playing = false;
+        self.squeezed = false;
         self.auto_at = None;
         self.queued = None;
         self.straight_at = None;
@@ -277,6 +284,7 @@ impl Engine {
         let len = if el == '.' { unit } else { unit * 3 };
         let now = Instant::now();
         self.playing = true;
+        self.squeezed = self.held[0].is_some() && self.held[1].is_some();
         self.auto_at = auto.then_some(now);
         self.last = el;
         self.letter = None;
@@ -327,9 +335,10 @@ impl Engine {
 
     fn element_done(&mut self) {
         self.playing = false;
-        let (repeat, delay, gap) = {
+        let (repeat, delay, gap, mode_b) = {
             let c = self.cfg.read().unwrap();
-            (c.hold_repeat, Duration::from_millis(c.hold_delay_ms), c.units(c.letter_gap - 1.0))
+            (c.hold_repeat, Duration::from_millis(c.hold_delay_ms), c.units(c.letter_gap - 1.0),
+             c.squeeze == "iambic_b")
         };
         let mut next = self.queued.take();
         let auto = next.is_none();
@@ -347,6 +356,10 @@ impl Engine {
                 (false, true) => Some('-'),
                 (false, false) => None,
             };
+        }
+        // Iambic B: a squeeze let go during an element still gets its partner.
+        if next.is_none() && mode_b && self.squeezed && self.buffer.len() < MAX_ELEMENTS {
+            next = Some(if self.last == '.' { '-' } else { '.' });
         }
         trace::log(|| format!("done  queued={:?} held={:?} -> next {:?}",
             self.queued, self.held.map(|h| h.map(|t| t.elapsed().as_millis())), next));
