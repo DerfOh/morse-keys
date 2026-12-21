@@ -262,11 +262,11 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         letters.push(check(app, format!("letter:{g}"), format!("{g} dits ({})", ms(c, g)),
                            (c.letter_gap - g).abs() < 1e-9)?);
     }
-    let mut words = vec![check(app, "word:0".into(), "Off (use the space key)".into(),
-                               c.word_gap <= 0.0)?];
-    for g in [7.0, 10.0, 14.0, 20.0, 28.0, 40.0] {
-        words.push(check(app, format!("word:{g}"), format!("{g} dits ({})", ms(c, g)),
-                         (c.word_gap - g).abs() < 1e-9)?);
+    let mut words = vec![check(app, "autospace:0".into(), "Off (use the space key)".into(),
+                               c.auto_space_ms == 0)?];
+    for d in [200u64, 300, 400, 500, 750, 1000, 1500, 2000, 3000] {
+        words.push(check(app, format!("autospace:{d}"), format!("{d} ms after a letter"),
+                         c.auto_space_ms == d)?);
     }
     let mut holds = vec![check(app, "hold:off".into(), "Off".into(), !c.hold_repeat)?];
     for d in [0u64, 150, 200, 250, 350, 500] {
@@ -305,7 +305,11 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         volumes.push(check(app, format!("vol:{v}"), format!("{v}%"), c.volume == v)?);
     }
 
-    let word_title = if c.word_gap > 0.0 { ms(c, c.word_gap) } else { "off".into() };
+    let word_title = if c.auto_space_ms > 0 {
+        format!("{} ms after a letter", c.auto_space_ms)
+    } else {
+        "off".into()
+    };
     let hold_title = if !c.hold_repeat {
         "off".to_string()
     } else if c.hold_delay_ms == 0 {
@@ -399,7 +403,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
             "wk" => c.winkeyer_port = value.to_string(),
             "wpm" => c.wpm = value.parse().unwrap_or(c.wpm),
             "letter" => c.letter_gap = value.parse().unwrap_or(c.letter_gap),
-            "word" => c.word_gap = value.parse().unwrap_or(c.word_gap),
+            "autospace" => c.auto_space_ms = value.parse().unwrap_or(c.auto_space_ms),
             "hold" => match value.parse() {
                 Ok(d) => {
                     c.hold_repeat = true;

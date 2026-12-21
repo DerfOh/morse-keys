@@ -404,17 +404,17 @@ impl Engine {
         match decoded {
             Decoded::Backspace => self.backspace(),
             Decoded::Char(c) => {
-                let (upper, word_gap, wait) = {
+                let (upper, auto_space) = {
                     let cfg = self.cfg.read().unwrap();
-                    (cfg.upper, cfg.word_gap, cfg.units(cfg.word_gap - cfg.letter_gap))
+                    (cfg.upper, cfg.auto_space_ms)
                 };
                 if upper {
                     self.type_text(&c.to_uppercase());
                 } else {
                     self.type_text(c);
                 }
-                if word_gap > 0.0 {
-                    self.word = Some(Instant::now() + wait);
+                if auto_space > 0 {
+                    self.word = Some(Instant::now() + Duration::from_millis(auto_space));
                 }
             }
             Decoded::Unknown => {}

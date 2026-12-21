@@ -101,8 +101,9 @@ pub struct Config {
     pub wpm: u32,
     /// Silence, in dit lengths, that ends a letter.
     pub letter_gap: f64,
-    /// Silence, in dit lengths, that types a space. 0 = never.
-    pub word_gap: f64,
+    /// Type a space when nothing has been keyed for this long after a
+    /// letter appears. 0 = never.
+    pub auto_space_ms: u64,
     pub hold_repeat: bool,
     pub hold_delay_ms: u64,
     /// What pressing both paddles together does: "space" types a space;
@@ -133,7 +134,7 @@ impl Default for Config {
             toggle_key: String::new(),
             wpm: 18,
             letter_gap: 8.0,
-            word_gap: 0.0,
+            auto_space_ms: 0,
             hold_repeat: true,
             hold_delay_ms: 250,
             squeeze: "space".into(),
