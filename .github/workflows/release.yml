@@ -1,0 +1,62 @@
+name: Release
+
+# Pushing a tag like v0.2.0 builds the installer and publishes a release.
+# Running it by hand builds the installer and attaches it to the run instead.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the app version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match app version $version"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build (Apple Silicon and Intel)
+        run: npx tauri build --target universal-apple-darwin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MorseKeys-macos
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg \
+            --title "MorseKeys ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --notes "macOS, Apple Silicon and Intel. The build is not signed with an Apple developer certificate; see the [install steps](https://github.com/${GITHUB_REPOSITORY}#install-macos)."
