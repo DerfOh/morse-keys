@@ -25,8 +25,16 @@
       const result = document.getElementById("result");
       let timer = null;
 
-      function render({ elements: els, result: res }) {
+      function render({ elements: els, result: res, message }) {
         clearTimeout(timer);
+        if (message) {
+          // a prompt, such as "press a key for dit"
+          elements.textContent = "";
+          result.textContent = message;
+          result.classList.remove("bad");
+          pill.classList.add("on");
+          return;
+        }
         if (!els) { pill.classList.remove("on"); return; }
         elements.textContent = els.replace(/\./g, "•").replace(/-/g, "–");
         result.textContent = res ? "→ " + res : "";

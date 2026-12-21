@@ -4,8 +4,11 @@
 mod config;
 mod decoder;
 mod engine;
+mod hook;
 #[cfg(target_os = "macos")]
 mod tap_macos;
+#[cfg(target_os = "windows")]
+mod tap_windows;
 mod tone;
 mod trace;
 mod typer;
@@ -24,8 +27,11 @@ use tauri_plugin_autostart::ManagerExt as _;
 use config::{Config, Role, Shared};
 use tone::Tone;
 
+use hook::Target as CaptureTarget;
 #[cfg(target_os = "macos")]
-use tap_macos::Target as CaptureTarget;
+use tap_macos as tap;
+#[cfg(target_os = "windows")]
+use tap_windows as tap;
 
 const TRAY_ID: &str = "main";
 const OVERLAY: &str = "overlay";
@@ -36,9 +42,9 @@ const ACCESSIBILITY_PANE: &str =
 static PERMISSION_ITEM: AtomicBool = AtomicBool::new(false);
 
 fn has_permission() -> bool {
-    #[cfg(target_os = "macos")]
-    return tap_macos::has_permission();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    return tap::has_permission();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     true
 }
 const OVERLAY_SIZE: (f64, f64) = (360.0, 84.0);
@@ -47,6 +53,18 @@ const OVERLAY_SIZE: (f64, f64) = (360.0, 84.0);
 struct OverlayState {
     elements: String,
     result: Option<String>,
+    /// A prompt to show instead of keyed elements (None = nothing to say).
+    message: Option<String>,
+}
+
+/// Show the app's state next to the tray icon: as text in the macOS menu
+/// bar, and as the icon's tooltip where the tray cannot show text.
+fn set_tray_text(app: &AppHandle, text: &str) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_title(Some(text));
+        #[cfg(not(target_os = "macos"))]
+        let _ = tray.set_tooltip(Some(format!("MorseKeys ({text})")));
+    }
 }
 
 /// A small transparent window near the bottom of the screen. It is created
@@ -113,8 +131,12 @@ fn key_label(key: &str) -> String {
         "rctrl" => "right Ctrl".into(),
         "lshift" => "left Shift".into(),
         "rshift" => "right Shift".into(),
-        "lalt" => "left Option".into(),
-        "ralt" => "right Option".into(),
+        "lalt" if cfg!(target_os = "macos") => "left Option".into(),
+        "ralt" if cfg!(target_os = "macos") => "right Option".into(),
+        "lalt" => "left Alt".into(),
+        "ralt" => "right Alt".into(),
+        "lwin" => "left Windows key".into(),
+        "rwin" => "right Windows key".into(),
         "lcmd" => "left Command".into(),
         "rcmd" => "right Command".into(),
         k => k.to_string(),
@@ -135,8 +157,8 @@ fn keys_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
 }
 
 fn active_title(c: &Config) -> &'static str {
-    #[cfg(target_os = "macos")]
-    if tap_macos::is_active(c) {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if tap::is_active(c) {
         return "CW ●";
     }
     let _ = c;
@@ -161,12 +183,17 @@ fn activate_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
 
 fn start_capture(app: &AppHandle, state: &State, target: CaptureTarget, prompt: String) {
     let _ = state.tx.send(engine::Msg::Reset);
-    #[cfg(target_os = "macos")]
-    tap_macos::capture(Some(target));
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    tap::capture(Some(target));
     let _ = target;
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_title(Some(prompt));
-    }
+    // the Windows tray has no text, so the prompt goes on screen instead
+    #[cfg(not(target_os = "macos"))]
+    let _ = app.emit(OVERLAY, OverlayState {
+        elements: String::new(),
+        result: None,
+        message: Some(prompt.trim_start_matches("CW: ").to_string()),
+    });
+    set_tray_text(app, &prompt);
 }
 
 fn refresh_menu(app: &AppHandle, c: &Config) {
@@ -313,9 +340,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
     let _ = state.tx.send(engine::Msg::Reset);
     // rebuild so titles and check marks show the new values
     refresh_menu(app, &snapshot);
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_title(Some(active_title(&snapshot)));
-    }
+    set_tray_text(app, active_title(&snapshot));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -339,29 +364,35 @@ pub fn run() {
                 let state = OverlayState {
                     elements: if show { elements.to_string() } else { String::new() },
                     result: result.map(str::to_string),
+                    message: None,
                 };
                 let _ = overlay_app.emit(OVERLAY, state);
             });
 
             let menu = build_menu(app.handle(), &snapshot)?;
             let state = State { cfg: cfg.clone(), path: path.clone(), tone, tx: tx.clone() };
-            TrayIconBuilder::with_id(TRAY_ID)
-                .title("CW")
-                .menu(&menu)
+            let tray = TrayIconBuilder::with_id(TRAY_ID).title("CW").tooltip("MorseKeys");
+            // macOS shows the "CW" text; other systems need an icon to click
+            #[cfg(not(target_os = "macos"))]
+            let tray = match app.default_window_icon() {
+                Some(icon) => tray.icon(icon.clone()),
+                None => tray,
+            };
+            tray.menu(&menu)
                 .on_menu_event(move |app, event| on_menu(app, event.id().as_ref(), &state))
                 .build(app)?;
 
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             {
                 let handle = app.handle().clone();
                 let cfg2 = cfg.clone();
-                tap_macos::start(cfg, tx, move |status| {
+                tap::start(cfg, tx, move |status| {
                     println!("status: {status:?}");
                     let title = match status {
-                        tap_macos::Status::NoPermission => "CW ⚠",
-                        tap_macos::Status::Active(true) => "CW ●",
-                        tap_macos::Status::Active(false) => "CW",
-                        tap_macos::Status::Captured(target, key) => {
+                        hook::Status::NoPermission => "CW ⚠",
+                        hook::Status::Active(true) => "CW ●",
+                        hook::Status::Active(false) => "CW",
+                        hook::Status::Captured(target, key) => {
                             // menus must be rebuilt on the main thread
                             let (cfg, path, app) = (cfg2.clone(), path.clone(), handle.clone());
                             let _ = handle.run_on_main_thread(move || {
@@ -379,18 +410,21 @@ pub fn run() {
                                 };
                                 snapshot.save(&path);
                                 refresh_menu(&app, &snapshot);
-                                if let Some(tray) = app.tray_by_id(TRAY_ID) {
-                                    let _ = tray.set_title(Some(active_title(&snapshot)));
-                                }
+                                set_tray_text(&app, active_title(&snapshot));
+                                // clear the on-screen prompt
+                                #[cfg(not(target_os = "macos"))]
+                                let _ = app.emit(OVERLAY, OverlayState {
+                                    elements: String::new(),
+                                    result: None,
+                                    message: None,
+                                });
                             });
                             return;
                         }
                     };
-                    if let Some(tray) = handle.tray_by_id(TRAY_ID) {
-                        let _ = tray.set_title(Some(title));
-                    }
+                    set_tray_text(&handle, title);
                     // show or hide the "allow Accessibility" item when the answer changes
-                    if PERMISSION_ITEM.load(Ordering::Relaxed) == tap_macos::has_permission() {
+                    if PERMISSION_ITEM.load(Ordering::Relaxed) == tap::has_permission() {
                         let (cfg, app) = (cfg2.clone(), handle.clone());
                         let _ = handle.run_on_main_thread(move || {
                             refresh_menu(&app, &cfg.read().unwrap().clone());

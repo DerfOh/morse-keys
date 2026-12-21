@@ -13,22 +13,7 @@ use std::time::Duration;
 use crate::config::{Role, Shared};
 use crate::engine::Msg;
 
-#[derive(Clone, Debug)]
-pub enum Status {
-    /// The tap could not be created: Accessibility permission is missing.
-    NoPermission,
-    /// Morse keying switched on or off.
-    Active(bool),
-    /// A key was pressed while waiting to assign one (None = cancelled).
-    Captured(Target, Option<String>),
-}
-
-/// What a captured key press is being assigned to.
-#[derive(Clone, Copy, Debug)]
-pub enum Target {
-    Role(Role),
-    Toggle,
-}
+pub use crate::hook::{Status, Target};
 
 type Ref = *mut c_void;
 type TapCallback = unsafe extern "C" fn(Ref, u32, Ref, *mut c_void) -> Ref;
