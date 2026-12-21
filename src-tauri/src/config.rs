@@ -112,6 +112,8 @@ pub struct Config {
     pub tone_hz: u32,
     /// 0-100
     pub volume: u32,
+    /// Serial port of a K1EL WinKeyer to take keying from. Empty = none.
+    pub winkeyer_port: String,
     pub keys: Keys,
 }
 
@@ -131,6 +133,7 @@ impl Default for Config {
             sidetone: true,
             tone_hz: 600,
             volume: 50,
+            winkeyer_port: String::new(),
             keys: Keys::default(),
         }
     }

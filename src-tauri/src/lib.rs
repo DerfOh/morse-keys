@@ -14,13 +14,16 @@ mod tap_windows;
 mod tone;
 mod trace;
 mod typer;
+mod winkeyer;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock};
 
-use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, Submenu, SubmenuBuilder};
+use tauri::menu::{
+    CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, Submenu, SubmenuBuilder,
+};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
@@ -197,6 +200,30 @@ fn activate_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
         .build()
 }
 
+/// Choosing a hardware keyer (K1EL WinKeyer) to take keying from.
+fn winkeyer_menu(app: &AppHandle, c: &Config) -> tauri::Result<Submenu<Wry>> {
+    let short = |port: &str| port.trim_start_matches("/dev/cu.").trim_start_matches("/dev/").to_string();
+    let title = if c.winkeyer_port.is_empty() {
+        "WinKeyer: off".to_string()
+    } else {
+        format!("WinKeyer: {}", short(&c.winkeyer_port))
+    };
+    let mut ports = winkeyer::ports();
+    if !c.winkeyer_port.is_empty() && !ports.contains(&c.winkeyer_port) {
+        ports.push(c.winkeyer_port.clone()); // chosen earlier, not plugged in now
+    }
+    let mut menu = SubmenuBuilder::new(app, title);
+    let status = winkeyer::status();
+    if !status.is_empty() {
+        menu = menu.item(&MenuItemBuilder::new(status).enabled(false).build(app)?).separator();
+    }
+    menu = menu.item(&check(app, "wk:".into(), "Off".into(), c.winkeyer_port.is_empty())?);
+    for port in ports {
+        menu = menu.item(&check(app, format!("wk:{port}"), short(&port), c.winkeyer_port == port)?);
+    }
+    menu.separator().text("wkscan", "Look for ports again").build()
+}
+
 fn start_capture(app: &AppHandle, state: &State, target: CaptureTarget, prompt: String) {
     let _ = state.tx.send(engine::Msg::Reset);
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -277,6 +304,7 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         .item(&submenu(app, format!("Auto space: {word_title}"), words)?)
         .item(&submenu(app, format!("Hold to repeat: {hold_title}"), holds)?)
         .item(&keys_menu(app, c)?)
+        .item(&winkeyer_menu(app, c)?)
         .separator()
         .item(&check(app, "upper".into(), "Capitals".into(), c.upper)?);
     #[cfg(not(target_os = "linux"))]
@@ -294,7 +322,12 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
 
 fn on_menu(app: &AppHandle, id: &str, state: &State) {
     if id == "quit" {
+        winkeyer::shutdown();
         app.exit(0);
+        return;
+    }
+    if id == "wkscan" {
+        refresh_menu(app, &state.cfg.read().unwrap().clone());
         return;
     }
     if id == "perm" {
@@ -333,6 +366,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
             },
             "mode" => c.mode = value.to_string(),
             "activate" => c.activate = value.to_string(),
+            "wk" => c.winkeyer_port = value.to_string(),
             "wpm" => c.wpm = value.parse().unwrap_or(c.wpm),
             "letter" => c.letter_gap = value.parse().unwrap_or(c.letter_gap),
             "word" => c.word_gap = value.parse().unwrap_or(c.word_gap),
@@ -388,6 +422,15 @@ pub fn run() {
                     message: None,
                 };
                 let _ = overlay_app.emit(OVERLAY, state);
+            });
+
+            let (wk_app, wk_cfg) = (app.handle().clone(), cfg.clone());
+            winkeyer::spawn(cfg.clone(), tx.clone(), move || {
+                // the menu shows the connection status; rebuild it on the main thread
+                let (app, cfg) = (wk_app.clone(), wk_cfg.clone());
+                let _ = wk_app.run_on_main_thread(move || {
+                    refresh_menu(&app, &cfg.read().unwrap().clone());
+                });
             });
 
             let menu = build_menu(app.handle(), &snapshot)?;
