@@ -62,6 +62,8 @@ struct Engine {
     /// How many elements the letter had when the first paddle went down, so
     /// a squeeze can take back what that paddle keyed.
     squeeze_base: usize,
+    /// When both paddles will have been down long enough to mean a space.
+    squeeze_at: Option<Instant>,
     /// Both paddles were down at some point during the current element
     /// (what iambic mode B remembers).
     squeezed: bool,
@@ -82,8 +84,8 @@ struct Engine {
 const ELEMENTS: [char; 2] = ['.', '-'];
 /// Eight dits (the error signal) is the longest pattern there is.
 const MAX_ELEMENTS: usize = 8;
-/// Two paddles pressed within this long of each other are a squeeze. Further
-/// apart, it is ordinary keying where one press overlaps the next.
+/// Two paddles pressed within this long of each other were meant as one
+/// squeeze, so what the first one keyed is taken back if a space results.
 const SQUEEZE_WINDOW: Duration = Duration::from_millis(120);
 
 fn due(t: &mut Option<Instant>, now: Instant) -> bool {
@@ -105,6 +107,7 @@ impl Engine {
             buffer: String::new(),
             held: [None, None],
             squeeze_base: 0,
+            squeeze_at: None,
             squeezed: false,
             playing: false,
             queued: None,
@@ -120,7 +123,7 @@ impl Engine {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        [self.tone_off, self.done, self.hold[0], self.hold[1], self.letter, self.word]
+        [self.tone_off, self.done, self.hold[0], self.hold[1], self.letter, self.word, self.squeeze_at]
             .into_iter()
             .flatten()
             .min()
@@ -128,6 +131,9 @@ impl Engine {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        if due(&mut self.squeeze_at, now) && self.held[0].is_some() && self.held[1].is_some() {
+            self.squeeze_space();
+        }
         if due(&mut self.tone_off, now) {
             self.tone.off();
         }
@@ -187,14 +193,22 @@ impl Engine {
                 let i = if role == Role::Dit { 0 } else { 1 };
                 trace::log(|| format!("down {} (playing={})", ELEMENTS[i], self.playing));
                 let other = self.held[1 - i];
-                if other.is_some_and(|t| now.duration_since(t) <= SQUEEZE_WINDOW)
-                    && self.cfg.read().unwrap().squeeze == "space"
-                {
-                    self.squeeze_space();
-                    return;
-                }
-                if other.is_none() {
-                    self.squeeze_base = self.buffer.len();
+                match other {
+                    None => self.squeeze_base = self.buffer.len(),
+                    Some(first) => {
+                        let (space, wait) = {
+                            let c = self.cfg.read().unwrap();
+                            (c.squeeze == "space", Duration::from_millis(c.squeeze_ms))
+                        };
+                        if space {
+                            // keying carries on as normal; it only becomes a
+                            // space if both paddles are still down after `wait`
+                            self.squeeze_at = Some(now + wait);
+                            if now.duration_since(first) > SQUEEZE_WINDOW {
+                                self.squeeze_base = self.buffer.len();
+                            }
+                        }
+                    }
                 }
                 self.held[i] = Some(now);
                 if self.playing {
@@ -228,12 +242,14 @@ impl Engine {
                 trace::log(|| format!("up   . (playing={})", self.playing));
                 self.held[0] = None;
                 self.hold[0] = None;
+                self.squeeze_at = None;
                 self.release_grace('.');
             }
             Msg::Up(Role::Dah) => {
                 trace::log(|| format!("up   - (playing={})", self.playing));
                 self.held[1] = None;
                 self.hold[1] = None;
+                self.squeeze_at = None;
                 self.release_grace('-');
             }
             Msg::Up(_) => {}
@@ -246,6 +262,7 @@ impl Engine {
     fn squeeze_space(&mut self) {
         trace::log(|| format!("squeeze: space (buffer {} -> {})", self.buffer.len(), self.squeeze_base));
         self.buffer.truncate(self.squeeze_base);
+        self.squeeze_at = None;
         self.held = [None, None];
         self.hold = [None, None];
         self.playing = false;
@@ -268,6 +285,7 @@ impl Engine {
         self.hold = [None, None];
         self.playing = false;
         self.squeezed = false;
+        self.squeeze_at = None;
         self.auto_at = None;
         self.queued = None;
         self.straight_at = None;

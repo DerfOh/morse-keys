@@ -109,6 +109,8 @@ pub struct Config {
     /// "iambic_a" and "iambic_b" alternate dits and dahs. In mode B, letting
     /// go of both paddles during an element adds one more, opposite element.
     pub squeeze: String,
+    /// How long both paddles must stay down together before a space is typed.
+    pub squeeze_ms: u64,
     pub upper: bool,
     /// Show the elements keyed so far in a small on-screen overlay.
     pub show_overlay: bool,
@@ -135,6 +137,7 @@ impl Default for Config {
             hold_repeat: true,
             hold_delay_ms: 250,
             squeeze: "space".into(),
+            squeeze_ms: 200,
             upper: false,
             show_overlay: true,
             sidetone: true,

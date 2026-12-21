@@ -282,10 +282,20 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
               "Iambic B (alternate, plus one more on release)".into(), c.squeeze == "iambic_b")?,
     ];
     let squeeze_title = match c.squeeze.as_str() {
-        "space" => "space",
-        "iambic_b" => "iambic B",
-        _ => "iambic A",
+        "space" => format!("space after {} ms", c.squeeze_ms),
+        "iambic_b" => "iambic B".to_string(),
+        _ => "iambic A".to_string(),
     };
+    let mut squeeze_menu = SubmenuBuilder::new(app, format!("Both paddles: {squeeze_title}"));
+    for item in &squeezes {
+        squeeze_menu = squeeze_menu.item(item);
+    }
+    squeeze_menu = squeeze_menu.separator();
+    for d in [100u64, 150, 200, 250, 300, 400, 500] {
+        squeeze_menu = squeeze_menu.item(&check(app, format!("squeezems:{d}"),
+            format!("Space after holding both for {d} ms"), c.squeeze_ms == d)?);
+    }
+    let squeeze_menu = squeeze_menu.build()?;
     let mut pitches = vec![];
     for hz in [500u32, 600, 700, 800] {
         pitches.push(check(app, format!("hz:{hz}"), format!("{hz} Hz"), c.tone_hz == hz)?);
@@ -319,7 +329,7 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         .item(&submenu(app, format!("Letter pause: {}", ms(c, c.letter_gap)), letters)?)
         .item(&submenu(app, format!("Auto space: {word_title}"), words)?)
         .item(&submenu(app, format!("Hold to repeat: {hold_title}"), holds)?)
-        .item(&submenu(app, format!("Both paddles: {squeeze_title}"), squeezes)?)
+        .item(&squeeze_menu)
         .item(&keys_menu(app, c)?)
         .item(&winkeyer_menu(app, c)?)
         .separator()
@@ -384,6 +394,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
             "mode" => c.mode = value.to_string(),
             "activate" => c.activate = value.to_string(),
             "squeeze" => c.squeeze = value.to_string(),
+            "squeezems" => c.squeeze_ms = value.parse().unwrap_or(c.squeeze_ms),
             "wkreverse" => c.winkeyer_reverse = !c.winkeyer_reverse,
             "wk" => c.winkeyer_port = value.to_string(),
             "wpm" => c.wpm = value.parse().unwrap_or(c.wpm),
