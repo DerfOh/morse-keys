@@ -81,4 +81,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "MorseKeys ${GITHUB_REF_NAME#v}" \
             --generate-notes \
-            --notes "macOS (Apple Silicon and Intel) and Windows. The installers are not code-signed; see the [install steps](https://github.com/${GITHUB_REPOSITORY}#install)."
+            --notes "macOS (Apple Silicon and Intel) and Windows. The Windows build is experimental. The installers are not code-signed; see the [install steps](https://github.com/${GITHUB_REPOSITORY}#install)."
