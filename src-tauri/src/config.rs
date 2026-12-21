@@ -105,6 +105,9 @@ pub struct Config {
     pub word_gap: f64,
     pub hold_repeat: bool,
     pub hold_delay_ms: u64,
+    /// What pressing both paddles together does: "space" types a space,
+    /// "iambic" alternates dits and dahs.
+    pub squeeze: String,
     pub upper: bool,
     /// Show the elements keyed so far in a small on-screen overlay.
     pub show_overlay: bool,
@@ -128,6 +131,7 @@ impl Default for Config {
             word_gap: 0.0,
             hold_repeat: true,
             hold_delay_ms: 250,
+            squeeze: "space".into(),
             upper: false,
             show_overlay: true,
             sidetone: true,

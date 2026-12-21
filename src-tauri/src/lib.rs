@@ -270,6 +270,11 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         let text = if d == 0 { "Immediately (real paddle)".to_string() } else { format!("After {d} ms") };
         holds.push(check(app, format!("hold:{d}"), text, c.hold_repeat && c.hold_delay_ms == d)?);
     }
+    let squeezes = vec![
+        check(app, "squeeze:space".into(), "Type a space".into(), c.squeeze == "space")?,
+        check(app, "squeeze:iambic".into(), "Alternate dits and dahs (iambic)".into(), c.squeeze != "space")?,
+    ];
+    let squeeze_title = if c.squeeze == "space" { "space" } else { "iambic" };
     let mut pitches = vec![];
     for hz in [500u32, 600, 700, 800] {
         pitches.push(check(app, format!("hz:{hz}"), format!("{hz} Hz"), c.tone_hz == hz)?);
@@ -303,6 +308,7 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         .item(&submenu(app, format!("Letter pause: {}", ms(c, c.letter_gap)), letters)?)
         .item(&submenu(app, format!("Auto space: {word_title}"), words)?)
         .item(&submenu(app, format!("Hold to repeat: {hold_title}"), holds)?)
+        .item(&submenu(app, format!("Both paddles: {squeeze_title}"), squeezes)?)
         .item(&keys_menu(app, c)?)
         .item(&winkeyer_menu(app, c)?)
         .separator()
@@ -366,6 +372,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
             },
             "mode" => c.mode = value.to_string(),
             "activate" => c.activate = value.to_string(),
+            "squeeze" => c.squeeze = value.to_string(),
             "wk" => c.winkeyer_port = value.to_string(),
             "wpm" => c.wpm = value.parse().unwrap_or(c.wpm),
             "letter" => c.letter_gap = value.parse().unwrap_or(c.letter_gap),

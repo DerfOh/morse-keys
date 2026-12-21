@@ -59,6 +59,9 @@ struct Engine {
     buffer: String,
     /// When each paddle went down: [dit, dah].
     held: [Option<Instant>; 2],
+    /// How many elements the letter had when the first paddle went down, so
+    /// a squeeze can take back what that paddle keyed.
+    squeeze_base: usize,
     playing: bool,
     queued: Option<char>,
     last: char,
@@ -76,6 +79,9 @@ struct Engine {
 const ELEMENTS: [char; 2] = ['.', '-'];
 /// Eight dits (the error signal) is the longest pattern there is.
 const MAX_ELEMENTS: usize = 8;
+/// Two paddles pressed within this long of each other are a squeeze. Further
+/// apart, it is ordinary keying where one press overlaps the next.
+const SQUEEZE_WINDOW: Duration = Duration::from_millis(120);
 
 fn due(t: &mut Option<Instant>, now: Instant) -> bool {
     if t.is_some_and(|t| t <= now) {
@@ -95,6 +101,7 @@ impl Engine {
             display,
             buffer: String::new(),
             held: [None, None],
+            squeeze_base: 0,
             playing: false,
             queued: None,
             last: '.',
@@ -175,6 +182,16 @@ impl Engine {
             Msg::Down(role) => {
                 let i = if role == Role::Dit { 0 } else { 1 };
                 trace::log(|| format!("down {} (playing={})", ELEMENTS[i], self.playing));
+                let other = self.held[1 - i];
+                if other.is_some_and(|t| now.duration_since(t) <= SQUEEZE_WINDOW)
+                    && self.cfg.read().unwrap().squeeze == "space"
+                {
+                    self.squeeze_space();
+                    return;
+                }
+                if other.is_none() {
+                    self.squeeze_base = self.buffer.len();
+                }
                 self.held[i] = Some(now);
                 if self.playing {
                     self.queued = Some(ELEMENTS[i]);
@@ -216,6 +233,27 @@ impl Engine {
             }
             Msg::Up(_) => {}
         }
+    }
+
+    /// Both paddles pressed together: take back what the first paddle keyed,
+    /// finish the letter before it, and type a space (like the space key).
+    /// Nothing more is keyed until a paddle is pressed again.
+    fn squeeze_space(&mut self) {
+        trace::log(|| format!("squeeze: space (buffer {} -> {})", self.buffer.len(), self.squeeze_base));
+        self.buffer.truncate(self.squeeze_base);
+        self.held = [None, None];
+        self.hold = [None, None];
+        self.playing = false;
+        self.auto_at = None;
+        self.queued = None;
+        self.done = None;
+        self.tone_off = None;
+        self.tone.off();
+        self.letter = None;
+        self.show();
+        self.commit();
+        self.word = None;
+        self.type_text(" ");
     }
 
     fn reset(&mut self) {
