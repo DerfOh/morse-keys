@@ -43,6 +43,12 @@ unsafe extern "C" {
     fn CGEventSourceFlagsState(state_id: i32) -> u64;
 }
 
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    static kAXTrustedCheckOptionPrompt: *const c_void;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFMachPortCreateRunLoopSource(alloc: *const c_void, port: Ref, order: isize) -> Ref;
@@ -50,6 +56,11 @@ unsafe extern "C" {
     fn CFRunLoopAddSource(rl: Ref, source: Ref, mode: *const c_void);
     fn CFRunLoopRun();
     static kCFRunLoopCommonModes: *const c_void;
+    static kCFBooleanTrue: *const c_void;
+    fn CFDictionaryCreate(alloc: *const c_void, keys: *const *const c_void,
+                          values: *const *const c_void, count: isize,
+                          key_callbacks: *const c_void, value_callbacks: *const c_void) -> Ref;
+    fn CFRelease(cf: *const c_void);
 }
 
 const KEY_DOWN: u32 = 10;
@@ -303,16 +314,39 @@ unsafe extern "C" fn on_event(_proxy: Ref, etype: u32, event: Ref, _user: *mut c
 
 /// Start the hook on its own thread. If Accessibility permission is missing
 /// it keeps retrying, so granting it takes effect without a restart.
+/// True once the key hook is installed, which needs the Accessibility permission.
+pub fn has_permission() -> bool {
+    !TAP.load(Ordering::Relaxed).is_null()
+}
+
+/// Ask macOS to show its "allow this app" dialog, which also adds the app to
+/// the Accessibility list so the user only has to switch it on.
+fn request_permission() {
+    unsafe {
+        let keys = [kAXTrustedCheckOptionPrompt];
+        let values = [kCFBooleanTrue];
+        let options = CFDictionaryCreate(ptr::null(), keys.as_ptr(), values.as_ptr(), 1,
+                                         ptr::null(), ptr::null());
+        AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+    }
+}
+
 pub fn start(cfg: Shared, tx: Sender<Msg>, status: impl Fn(Status) + Send + Sync + 'static) {
     let _ = CTX.set(Ctx { cfg, tx: Mutex::new(tx), status: Box::new(status) });
     thread::spawn(|| unsafe {
         let ctx = CTX.get().unwrap();
         let mask = (1u64 << KEY_DOWN) | (1 << KEY_UP) | (1 << FLAGS_CHANGED);
+        let mut asked = false;
         let tap = loop {
             // session tap, head insert, active (may drop events)
             let tap = CGEventTapCreate(1, 0, 0, mask, on_event, ptr::null_mut());
             if !tap.is_null() {
                 break tap;
+            }
+            if !asked {
+                asked = true;
+                request_permission();
             }
             (ctx.status)(Status::NoPermission);
             thread::sleep(Duration::from_secs(2));

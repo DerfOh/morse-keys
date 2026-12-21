@@ -11,12 +11,15 @@ mod trace;
 mod typer;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock};
 
 use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, Submenu, SubmenuBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
+
+use tauri_plugin_autostart::ManagerExt as _;
 
 use config::{Config, Role, Shared};
 use tone::Tone;
@@ -26,6 +29,18 @@ use tap_macos::Target as CaptureTarget;
 
 const TRAY_ID: &str = "main";
 const OVERLAY: &str = "overlay";
+const ACCESSIBILITY_PANE: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+/// Whether the menu currently shows the "allow Accessibility" item.
+static PERMISSION_ITEM: AtomicBool = AtomicBool::new(false);
+
+fn has_permission() -> bool {
+    #[cfg(target_os = "macos")]
+    return tap_macos::has_permission();
+    #[cfg(not(target_os = "macos"))]
+    true
+}
 const OVERLAY_SIZE: (f64, f64) = (360.0, 84.0);
 
 #[derive(Clone, serde::Serialize)]
@@ -203,7 +218,15 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         format!("{} ms", c.hold_delay_ms)
     };
 
-    MenuBuilder::new(app)
+    let needs_permission = !has_permission();
+    PERMISSION_ITEM.store(needs_permission, Ordering::Relaxed);
+    let mut menu = MenuBuilder::new(app);
+    if needs_permission {
+        menu = menu.text("perm", "⚠ Allow Accessibility access…").separator();
+    }
+    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+
+    menu
         .item(&activate_menu(app, c)?)
         .item(&submenu(app, format!("Mode: {}", c.mode), modes)?)
         .item(&submenu(app, format!("Speed: {} wpm", c.wpm), speeds)?)
@@ -218,6 +241,7 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
         .item(&submenu(app, format!("Pitch: {} Hz", c.tone_hz), pitches)?)
         .item(&submenu(app, format!("Volume: {}%", c.volume), volumes)?)
         .separator()
+        .item(&check(app, "autostart".into(), "Start at login".into(), autostart)?)
         .text("reset", "Reset to defaults")
         .text("quit", "Quit MorseKeys")
         .build()
@@ -226,6 +250,17 @@ fn build_menu(app: &AppHandle, c: &Config) -> tauri::Result<Menu<Wry>> {
 fn on_menu(app: &AppHandle, id: &str, state: &State) {
     if id == "quit" {
         app.exit(0);
+        return;
+    }
+    if id == "perm" {
+        let _ = std::process::Command::new("open").arg(ACCESSIBILITY_PANE).spawn();
+        return;
+    }
+    if id == "autostart" {
+        let launcher = app.autolaunch();
+        let _ = if launcher.is_enabled().unwrap_or(false) { launcher.disable() } else { launcher.enable() };
+        // rebuild so the check mark shows what actually happened
+        refresh_menu(app, &state.cfg.read().unwrap().clone());
         return;
     }
     let (key, value) = id.split_once(':').unwrap_or((id, ""));
@@ -286,6 +321,7 @@ fn on_menu(app: &AppHandle, id: &str, state: &State) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -352,6 +388,13 @@ pub fn run() {
                     };
                     if let Some(tray) = handle.tray_by_id(TRAY_ID) {
                         let _ = tray.set_title(Some(title));
+                    }
+                    // show or hide the "allow Accessibility" item when the answer changes
+                    if PERMISSION_ITEM.load(Ordering::Relaxed) == tap_macos::has_permission() {
+                        let (cfg, app) = (cfg2.clone(), handle.clone());
+                        let _ = handle.run_on_main_thread(move || {
+                            refresh_menu(&app, &cfg.read().unwrap().clone());
+                        });
                     }
                 });
             }
