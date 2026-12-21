@@ -22,6 +22,21 @@ testers are welcome.
   which keys do what (modifier keys such as left/right Ctrl work as paddles),
   and how keying is switched on (Caps Lock, a toggle key, or always on).
 
+## Using a real paddle or key (K1EL WinKeyer)
+
+If you have a K1EL WinKeyer (tested with a WKmini Rev B, firmware 31), plug
+your paddle or straight key into it and choose its serial port under
+**CW → WinKeyer**. The paddle then works exactly like the dit and dah keys on
+the keyboard: same timing settings, sidetone from the computer, and the same
+on-screen display. It keys whether or not Caps Lock is on.
+
+- MorseKeys switches the keyer's key and PTT outputs off while it is
+  connected, so typing cannot key a radio plugged into the keyer.
+- Only one program can use the keyer at a time; quit logging or contest
+  software that uses it first, and quit MorseKeys before going back to it.
+- In straight-key mode either contact of the keyer's paddle jack works as
+  the key.
+
 ## Install
 
 ### macOS
@@ -115,6 +130,7 @@ Set `MORSEKEYS_TRACE=/path/to/file` to log keyer timing for debugging.
 - `src-tauri/src/decoder.rs`: element pattern to character
 - `src-tauri/src/tap_macos.rs`, `tap_windows.rs`, `tap_linux.rs`: the key hook for each system
 - `src-tauri/src/typer.rs`: types decoded text into the focused app
+- `src-tauri/src/winkeyer.rs`: paddle input from a K1EL WinKeyer
 - `src-tauri/src/tone.rs`: sidetone
 - `src-tauri/src/lib.rs`: menu bar, settings, overlay window
 - `src/index.html`: the overlay
