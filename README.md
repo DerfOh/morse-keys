@@ -14,7 +14,9 @@ testers are welcome.
 
 - Turn Caps Lock on, then key on the arrow keys: left = dit, right = dah,
   down = space, up = backspace. With Caps Lock off the keys behave normally.
-- Iambic paddle, straight key, or both. Holding a paddle repeats its element.
+- Iambic paddle (A or B), straight key, or both. Holding a paddle repeats its
+  element. Pressing both paddles together can type a space instead.
+- Optional automatic space a set time after the last letter.
 - Sidetone with adjustable pitch and volume.
 - A small on-screen overlay shows the elements as you key them.
 - Eight dits (the error signal) deletes the last character.
@@ -36,6 +38,7 @@ on-screen display. It keys whether or not Caps Lock is on.
   software that uses it first, and quit MorseKeys before going back to it.
 - In straight-key mode either contact of the keyer's paddle jack works as
   the key.
+- **CW → WinKeyer → Reverse paddles** swaps dit and dah.
 
 ## Install
 
